@@ -184,15 +184,14 @@ button { cursor: pointer; }
   color: #a19e9e;
 }
 .delete-btn:hover { transform: scale(1.2); }
-/* 하트: 작게, 말풍선 아래 모서리에 살짝 걸치게 */
+/* 하트: 작게, 말풍선 아래 모서리에 살짝 걸치게. 개수는 하트 바깥쪽에 */
 .like-btn {
   position: absolute;
   bottom: -14px;
-  right: -16px;
-  width: 24px;
+  left: calc(100% - 8px);
   height: 24px;
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
   border: none;
   background: none;
   cursor: pointer;
@@ -202,7 +201,10 @@ button { cursor: pointer; }
   margin: 0;
   color: #c44a73dc;
 }
-.row.me .like-btn { right: auto; left: -16px; }
+.like-btn .heart { width: 24px; display: grid; place-items: center; }
+.like-btn .like-count { font-size: 10px; font-variant-numeric: tabular-nums; margin: 0 1px; }
+.like-btn[aria-pressed="false"] .like-count { color: #6f6a78; }
+.row.me .like-btn { left: auto; right: calc(100% - 8px); flex-direction: row-reverse; }
 .like-btn[aria-pressed="false"] { opacity: 0.72; }
 
 /* ---------- 말풍선 안 첨부 (Ask me 그대로) ---------- */
