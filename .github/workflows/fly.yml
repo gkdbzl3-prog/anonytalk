@@ -1,0 +1,35 @@
+name: Fly Deploy
+
+# main 에 머지되면 테스트 → Fly.io 배포
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  deploy:
+    name: Test & deploy
+    runs-on: ubuntu-latest
+    concurrency: deploy-group
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - run: npm test
+
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+
+      # 처음 한 번만: 앱과 대화 저장 디스크(볼륨)가 없으면 만든다
+      - name: Create app and volume if missing
+        run: |
+          flyctl status --app anonytalk > /dev/null 2>&1 || flyctl apps create anonytalk --org personal
+          flyctl volumes list --app anonytalk --json | grep -q anonytalk_data \
+            || flyctl volumes create anonytalk_data --app anonytalk --region nrt --size 1 --yes
+
+      - run: flyctl deploy --remote-only --ha=false

@@ -1,0 +1,618 @@
+/* Ask me 스타일을 그대로 옮겨 온 단톡방. 테두리만 보라~남색으로 은은하게 */
+@font-face {
+  font-family: "MyFont";
+  src: url("/fonts/MyFont.ttf") format("truetype");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+:root {
+  --main: #8f69e8;
+  /* 말풍선 테두리: 보라와 남색 사이, 티 안 나게 */
+  --line: rgba(108, 100, 200, 0.34);
+  --halo: 0 0 6px rgba(96, 86, 200, 0.14), 0 0 14px rgba(96, 86, 200, 0.07);
+  --ink: #34235f;
+}
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body {
+  margin: 0;
+  font-family: "MyFont", sans-serif;
+  color: var(--ink);
+  background-color: #e9e1ea;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+/* 배경 사진: 고정 레이어(주소창이 접혀도 빈틈 없게) + 1px 블러. 회색 막은 뺐다 */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  height: 100vh;
+  height: 100lvh;
+  background: url("/bg.jpg") center / cover no-repeat;
+  z-index: -2;
+  pointer-events: none;
+}
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  backdrop-filter: blur(1px);
+  -webkit-backdrop-filter: blur(1px);
+  z-index: -1;
+  pointer-events: none;
+}
+#app { height: 100dvh; display: flex; flex-direction: column; }
+button, textarea, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--main); outline-offset: 2px; }
+
+/* ---------- 대화 ---------- */
+.chat {
+  flex: 1;
+  overflow-y: auto;
+  /* Ask me 처럼 넓은 화면에선 가운데 550px 칸에만 */
+  padding: max(18px, env(safe-area-inset-top)) max(16px, calc((100% - 550px) / 2)) 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  scrollbar-width: none;
+}
+.chat::-webkit-scrollbar { display: none; }
+.empty { margin: auto; color: #7a6b88; font-size: 14px; text-align: center; }
+
+.row { display: flex; align-items: center; gap: 8px; }
+.row.me { flex-direction: row-reverse; }
+.bubble-wrap { position: relative; flex: 0 1 auto; max-width: min(420px, 80%); }
+.row.me .bubble-wrap { max-width: min(460px, 85%); }
+.side { flex: none; display: flex; flex-direction: column; align-items: center; gap: 5px; }
+
+/* 남이 보낸 말: Ask me 질문 말풍선 */
+.question-bubble {
+  background: rgb(245 234 250 / 85%);
+  border: 1px solid var(--line);
+  border-radius: 18px 18px 18px 0;
+  padding: 10px 15px 0 18px;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: var(--halo), 0 2px 12px rgba(143, 105, 232, 0.08);
+  width: auto;
+  max-width: 100%;
+  display: inline-block;
+  white-space: normal;
+  word-break: break-word;
+  overflow: visible;
+}
+/* 내가 보낸 말: Ask me 답변 말풍선 */
+.answer-box {
+  background: linear-gradient(135deg,
+      rgba(255, 255, 255, 0.8) 0%,
+      rgba(240, 220, 255, 0.7) 50%,
+      rgba(255, 230, 240, 0.7) 100%);
+  color: #4a3a5a;
+  border: 1px solid var(--line);
+  border-radius: 18px 18px 4px 18px;
+  padding: 10px 14px;
+  box-shadow: var(--halo), 0 8px 24px rgba(180, 150, 220, 0.15), 0 2px 6px rgba(0, 0, 0, 0.02);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  width: fit-content;
+  max-width: 100%;
+  line-height: 1.7;
+  font-size: 0.95em;
+  position: relative;
+  overflow: visible;
+  animation: softPop 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.15);
+}
+.answer-box::before {
+  display: block;
+  content: '';
+  position: absolute;
+  top: -10px;
+  right: -10px;
+  width: 50px;
+  height: 50px;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.6) 0%, transparent 70%);
+  filter: blur(5px);
+  pointer-events: none;
+}
+.row.still .answer-box { animation: none; } /* 수정·좋아요로 다시 그릴 땐 튀지 않게 */
+@keyframes softPop {
+  0% { opacity: 0; transform: scale(0.9) translateY(15px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+.question-text {
+  font-weight: 500;
+  color: #34235f;
+  font-size: 14px;
+  margin: 0;
+  white-space: pre-wrap;
+}
+.answer-text {
+  font-size: 14px;
+  color: #34235f;
+  margin: 0 0 5px 3px;
+  line-height: 1.5;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.quoted-question {
+  font-size: 11.5px;
+  color: rgba(80, 65, 110, 0.72);
+  margin: 6px 0 0;
+  word-break: keep-all;
+  white-space: pre-wrap;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.meta { height: 18px; font-size: 13px; }
+.answer-box .meta { margin: 6px 0 0 3px; font-size: 12px; color: #7a6b88; }
+
+/* 답장하기 · 수정 · × · 하트 (Ask me 그대로) */
+.reply-btn {
+  border: none;
+  background: rgba(255, 255, 255, 0.281);
+  color: #1c0d22bb;
+  padding: 4px 7px;
+  border-radius: 12px;
+  font-size: 11px;
+  cursor: pointer;
+  align-self: center;
+  white-space: nowrap;
+}
+.delete-btn {
+  position: relative;
+  z-index: 1;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: none;
+  background: none;
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+  padding: 0;
+  color: #a19e9e;
+}
+.delete-btn:hover { transform: scale(1.2); }
+/* 하트: 작게, 말풍선 아래 모서리에 살짝 걸치게 */
+.like-btn {
+  position: absolute;
+  bottom: -14px;
+  right: -16px;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border: none;
+  background: none;
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1;
+  padding: 0;
+  margin: 0;
+  color: #c44a73dc;
+}
+.row.me .like-btn { right: auto; left: -16px; }
+.like-btn[aria-pressed="false"] { opacity: 0.72; }
+
+/* ---------- 말풍선 안 첨부 (Ask me 그대로) ---------- */
+.question-file-grid {
+  margin: 5px 5px 5px 3px;
+  display: grid;
+  width: 100%;
+  max-width: 220px;
+}
+.question-file-grid.single { display: block; width: 100%; max-width: 260px; }
+.question-file-grid.single .question-file-item {
+  width: 100%;
+  border-radius: 14px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.55);
+  margin-bottom: 20px;
+}
+.question-file-grid.single img { width: 100%; height: auto; display: block; border-radius: 14px; }
+.question-file-grid.multi {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  width: 100%;
+  max-width: 260px;
+}
+.question-file-grid.multi .question-file-item { width: 100%; margin-bottom: 20px; }
+.question-file-grid.multi img { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; display: block; border-radius: 12px; }
+
+.answer-file-grid.single { display: block; width: 100%; max-width: 260px; }
+.answer-file-grid.single .answer-file-item {
+  width: 100%;
+  border-radius: 14px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.55);
+}
+.answer-file-grid.single img { width: 100%; height: auto; display: block; border-radius: 14px; }
+.answer-file-grid.multi {
+  margin: 5px 5px 5px 3px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: 100%;
+  max-width: 220px;
+}
+.answer-file-grid.multi .answer-file-item { width: 100%; }
+.answer-file-grid.multi img { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; display: block; border-radius: 12px; }
+.answer-file-item img { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; display: block; }
+.answer-file-grid.single .answer-file-item img { aspect-ratio: auto; }
+.question-file-item img, .answer-file-item img { cursor: zoom-in; }
+
+/* 사진이 아닌 파일: 눌러서 내려받기 */
+.file-list { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 8px; }
+.question-bubble .file-list { margin-bottom: 14px; }
+.file-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.55);
+  color: #4f3c7a;
+  font-size: 13px;
+  text-decoration: none;
+  max-width: 260px;
+}
+.file-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-size { flex-shrink: 0; font-size: 12px; color: #7a6b88; }
+
+/* ---------- 입력 ---------- */
+.composer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px max(14px, env(safe-area-inset-bottom));
+}
+.composer > * { width: 100%; max-width: 550px; }
+.replying-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.45);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #4f3c7a;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.replying-bar.is-editing {
+  background: rgba(255, 245, 252, 0.92);
+  border: 1px solid rgba(196, 150, 228, 0.28);
+}
+.replying-bar-text {
+  min-width: 0;
+  word-break: keep-all;
+  font-weight: 550;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.replying-cancel {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.75);
+  color: #6c5a91;
+  font-size: 16px;
+  line-height: 1;
+  padding: 0;
+}
+.composer form { display: flex; gap: 12px; align-items: flex-end; }
+.field {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 60px;
+  padding: 0 10px 0 16px;
+  border-radius: 30px;
+  background: #fff;
+  box-shadow: 0 6px 20px rgba(120, 90, 180, 0.16);
+}
+.clip-btn {
+  border: none;
+  background: transparent;
+  font-size: 18px;
+  cursor: pointer;
+  flex-shrink: 0;
+  width: 30px;
+  height: 44px;
+  padding: 0;
+}
+.field textarea {
+  flex: 1;
+  resize: none;
+  min-height: 60px;
+  max-height: 140px;
+  padding: 18px 8px;
+  border: 0;
+  background: transparent;
+  color: #444;
+  font-size: 16px; /* 16px 밑이면 아이폰이 입력할 때 화면을 확대해 버린다 */
+  line-height: 1.5;
+  outline: none;
+}
+.field textarea::placeholder { color: #a7a0ab; }
+.send {
+  flex: none;
+  width: 62px;
+  height: 62px;
+  border: 0;
+  border-radius: 22px;
+  background: var(--main);
+  color: #1D1530;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 6px 18px rgba(142, 98, 234, 0.35);
+}
+.send:disabled { opacity: 0.55; }
+
+/* 고른 사진·파일 (Ask me 의 selected-file-card) */
+.selected-file-card {
+  width: 76%;
+  max-width: 420px;
+  max-height: 46vh;
+  overflow-y: auto;
+  padding: 18px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.08);
+}
+.selected-file-grid { overflow: hidden; border-radius: 20px; background: transparent; gap: 4px; }
+.selected-file-grid.is-multi {
+  width: 100%;
+  border-radius: 20px;
+  background: rgba(233, 227, 231, 0.27);
+  backdrop-filter: blur(10px);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.selected-file-grid.is-single { display: block; width: 100%; }
+.selected-file-grid-item { overflow: hidden; border-radius: 14px; background: white; }
+.selected-file-preview { position: relative; }
+.selected-file-grid.is-single .selected-file-preview img {
+  width: 100%;
+  max-height: 400px;
+  object-fit: contain;
+  display: block;
+  border-radius: 14px;
+}
+.selected-file-grid.is-multi .selected-file-preview img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+  border-radius: 0;
+  background: rgba(255, 255, 255, 0.72);
+}
+.selected-file-remove-btn {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 20px;
+  background: rgba(0, 0, 0, 0.55);
+  color: white;
+  cursor: pointer;
+  line-height: 1;
+  font-size: 13px;
+  padding: 0;
+}
+.selected-file-preview-meta {
+  margin-top: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: #6f5f87;
+}
+.selected-file-preview-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 사진이 아닌 파일의 미리보기 칸 */
+.file-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px;
+  aspect-ratio: 1 / 1;
+  background: rgba(255, 255, 255, 0.72);
+  border-radius: 14px;
+  color: #6f5f87;
+  font-size: 12px;
+  text-align: center;
+}
+.selected-file-grid.is-single .file-tile, .preview-grid.is-single .file-tile { aspect-ratio: auto; min-height: 120px; }
+.file-tile-icon { font-size: 28px; }
+.file-tile-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- 미리보기 모달 (Ask me 그대로) ---------- */
+.preview-modal {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(30, 20, 40, 0.35);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  z-index: 200;
+}
+.preview-modal-content {
+  background: rgba(255, 255, 255, 0.82);
+  padding: 20px;
+  border-radius: 22px;
+  width: min(90vw, 420px);
+  max-height: 88vh;
+  overflow-y: auto;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.14);
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+}
+.preview-modal-content img { display: block; width: 100%; border-radius: 16px; }
+.preview-grid.is-single { display: block; width: 100%; padding: 0 30px; }
+.preview-grid.is-multi {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+  background: rgba(233, 227, 231, 0.27);
+}
+.preview-grid-item { min-width: 0; }
+.preview-grid.is-single .preview-grid-item img {
+  width: 100%;
+  max-height: 450px;
+  object-fit: contain;
+  display: block;
+  border-radius: 14px;
+}
+.preview-grid.is-multi .preview-grid-item img {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+  display: block;
+  border-radius: 14px;
+}
+.preview-modal-actions { margin-top: 10px; display: flex; align-self: flex-end; gap: 8px; }
+.preview-modal-actions button {
+  border: none;
+  border-radius: 10px;
+  padding: 8px 14px;
+  background: rgba(143, 105, 232, 0.14);
+  color: #6f52b8;
+  cursor: pointer;
+}
+
+/* ---------- 사진 크게 보기 (Ask me 그대로) ---------- */
+.image-zoom-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(20, 14, 30, 0.72);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  padding: 20px;
+}
+.image-zoom-modal-content {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: min(92vw, 900px);
+  max-height: 90vh;
+  touch-action: none;
+  user-select: none;
+  overflow: hidden;
+}
+.image-zoom-modal-content img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 90vh;
+  object-fit: contain;
+  transform-origin: center center;
+  will-change: transform;
+  border-radius: 18px;
+  box-shadow: 0 18px 45px rgba(0, 0, 0, 0.28);
+  -webkit-user-drag: none;
+  user-select: none;
+  cursor: grab;
+  touch-action: none;
+  pointer-events: auto;
+}
+.zoom-img { width: 700px; border-radius: 30px; }
+.image-zoom-close {
+  position: absolute;
+  top: -10px;
+  right: -15px;
+  width: 38px;
+  height: 39px;
+  border: none;
+  border-radius: 20px;
+  background: transparent;
+  color: #cfcaca;
+  font-size: 24px;
+  cursor: pointer;
+  z-index: 2;
+}
+.image-zoom-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 42px;
+  height: 42px;
+  border: none;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.88);
+  color: #6f52b8;
+  font-size: 28px;
+  cursor: pointer;
+  z-index: 2;
+}
+.image-zoom-nav.prev { left: 10px; }
+.image-zoom-nav.next { right: 10px; }
+.image-zoom-counter {
+  position: absolute;
+  bottom: -28px;
+  right: 90%;
+  transform: translateX(-50%);
+  color: white;
+  font-size: 14px;
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 110px;
+  transform: translateX(-50%);
+  z-index: 400;
+  background: rgba(58, 42, 102, 0.92);
+  color: #fff;
+  padding: 10px 18px;
+  border-radius: 16px;
+  font-size: 14px;
+  max-width: 90vw;
+  text-align: center;
+}
+
+@media (max-width: 768px) {
+  .image-zoom-modal { padding: 12px; }
+  .image-zoom-modal-content { width: 100%; max-height: 86vh; }
+  .image-zoom-modal-content img { max-height: 86vh; border-radius: 14px; }
+  .image-zoom-close { top: -4px; right: -2px; }
+  .image-zoom-nav.prev { left: 4px; }
+  .image-zoom-nav.next { right: 4px; }
+}
