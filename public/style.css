@@ -275,6 +275,20 @@ button { cursor: pointer; }
 .file-size { flex-shrink: 0; font-size: 12px; color: #7a6b88; }
 
 /* ---------- 입력 ---------- */
+/* 답장 알림 켜기 (알림을 아직 안 정한 사람에게만 보임) */
+.notify-row { display: flex; justify-content: flex-end; }
+.notify-btn {
+  border: none;
+  background: rgba(255, 255, 255, 0.62);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #4f3c7a;
+  padding: 6px 12px;
+  border-radius: 14px;
+  font-size: 13px;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(120, 90, 180, 0.12);
+}
 .composer {
   display: flex;
   flex-direction: column;

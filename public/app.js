@@ -253,7 +253,10 @@
     const sendBtn = h('button', { class: 'send', type: 'submit', disabled: true, 'aria-label': '보내기' }, plane());
     const form = h('form', null, h('div', { class: 'field' }, clipBtn, fileInput, ta), sendBtn);
     const card = h('div', { class: 'selected-file-card', hidden: true });
-    app.replaceChildren(list, h('div', { class: 'composer' }, ctx, form, card));
+    // 내 메시지가 있는데 알림을 아직 안 정한 사람에게만: 새로 안 보내도 알림을 켤 수 있게
+    const bell = h('div', { class: 'notify-row', hidden: true },
+      h('button', { type: 'button', class: 'notify-btn', onclick: () => turnOnPush() }, '🔔 답장 알림 받기'));
+    app.replaceChildren(list, h('div', { class: 'composer' }, bell, ctx, form, card));
 
     const tokens = loadTokens();
     const msgs = new Map();   // id -> 메시지 데이터
@@ -293,6 +296,17 @@
       }
       ta.dispatchEvent(new Event('input'));
       ta.focus();
+    }
+    /** 알림 켜기 버튼: 허용·차단을 아직 안 골랐고, 화면에 내 메시지가 있을 때만 */
+    function updateBell() {
+      bell.hidden = !(pushOK && Notification.permission === 'default' && [...msgs.keys()].some((id) => tokens[id]));
+    }
+    async function turnOnPush() {
+      const p = await Promise.resolve(Notification.requestPermission()).catch(() => Notification.permission);
+      updateBell();
+      if (p !== 'granted') return;
+      if (await watchMine(tokens)) toast('내 말에 답장이 오면 알림으로 알려 드릴게요.');
+      else toast('이 브라우저에서는 알림을 켤 수 없어요.');
     }
     function cancelMode() {
       if (mode?.type === 'edit') { ta.value = ''; ta.dispatchEvent(new Event('input')); }
@@ -406,6 +420,7 @@
         applyDelete({ id: mid });
         delete tokens[mid];
         saveTokens(tokens);
+        updateBell();
       } catch (e) { toast(e.message); }
     }
 
@@ -476,6 +491,9 @@
     }
     toBottom();
     if (pushOK && Notification.permission === 'granted') watchMine(tokens); // 알림 주소가 바뀌었을 수도 있어서 다시 이어 둠
+    updateBell();
+    // 브라우저 설정에서 알림을 켜거나 막으면 버튼도 따라 바뀌게
+    navigator.permissions?.query({ name: 'notifications' }).then((st) => { st.onchange = updateBell; }).catch(() => {});
 
     // 실시간 수신. 끊겼다 다시 붙으면 전체를 다시 맞춘다(그 사이 수정·삭제·좋아요 반영)
     let dropped = false;
@@ -525,9 +543,13 @@
           clearSelected();
           if (asking) {
             asking.then(async (p) => {
+              updateBell(); // 허용 창을 그냥 닫았으면 버튼이 남아서 나중에 켤 수 있음
               if (p === 'granted' && await watchMine(tokens)) toast('내 말에 답장이 오면 알림으로 알려 드릴게요.');
             });
-          } else if (!pushSub && pushOK && Notification.permission === 'granted') watchMine(tokens);
+          } else {
+            if (!pushSub && pushOK && Notification.permission === 'granted') watchMine(tokens);
+            updateBell();
+          }
         }
         ta.value = '';
         setMode(null);
