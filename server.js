@@ -1,4 +1,4 @@
-// Ask me — 로그인 없는 익명 단체 채팅 (실시간 SSE, 외부 의존성 0개)
+// anonytalk — 로그인 없는 익명 단체 채팅 (실시간 SSE, 외부 의존성 0개)
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -496,7 +496,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const server = http.createServer(app.handler);
   server.headersTimeout = 15_000;
   server.requestTimeout = 0; // 실시간 스트림은 오래 열려 있으므로
-  server.listen(port, () => console.log(`Ask me 익명 단톡 서버 → http://localhost:${port}`));
+  server.listen(port, () => console.log(`anonytalk 익명 단톡 서버 → http://localhost:${port}`));
   const stop = () => { app.close(); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 2000).unref(); };
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
