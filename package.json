@@ -1,7 +1,7 @@
 {
   "name": "anonytalk",
   "version": "1.0.0",
-  "description": "Ask me — 로그인 없는 익명 단체 채팅 (실시간)",
+  "description": "anonytalk — 로그인 없는 익명 단체 채팅 (실시간)",
   "private": true,
   "type": "module",
   "engines": {

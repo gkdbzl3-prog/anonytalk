@@ -1,5 +1,5 @@
 'use strict';
-// Ask me — 익명 단톡 프런트엔드 (받은 글·파일 이름은 항상 textContent 로만 넣는다)
+// anonytalk — 익명 단톡 프런트엔드 (받은 글·파일 이름은 항상 textContent 로만 넣는다)
 {
   const app = document.getElementById('app');
 
