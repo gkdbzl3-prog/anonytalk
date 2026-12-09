@@ -136,7 +136,7 @@ export function createApp({
     oldestSent: db.prepare('SELECT id, size FROM files WHERE message_id IS NOT NULL ORDER BY message_id, rowid LIMIT 20'),
     deleteFile: db.prepare('DELETE FROM files WHERE id = ?'),
     totalSize: db.prepare('SELECT COALESCE(SUM(size), 0) AS n FROM files'),
-    // 답장 알림
+    // 웹 푸시
     getSetting: db.prepare('SELECT value FROM settings WHERE key = ?'),
     setSetting: db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)'),
     upsertSub: db.prepare(`INSERT INTO push_subs (endpoint, p256dh, auth) VALUES (?, ?, ?)
@@ -227,23 +227,22 @@ export function createApp({
     removeFiles(gone);
   };
 
-  /* ---- 답장 알림 (웹 푸시) ---- */
+  /* ---- 웹 푸시 ---- */
   // 서명 키는 처음 켤 때 한 번 만들어 저장해 둔다(바뀌면 이미 켠 알림이 끊기므로)
   let vapidJwk = S.getSetting.get('vapid')?.value;
   if (!vapidJwk) { vapidJwk = JSON.stringify(makeVapidKeys()); S.setSetting.run('vapid', vapidJwk); }
   const vapid = loadVapid(JSON.parse(vapidJwk));
   const isAuthor = (m, token) => validKey(token) && Boolean(m.edit_hash) && safeEqual(sha256(token), m.edit_hash);
-  /** 답장이 달린 원래 메시지를 보낸 기기에 알림. 답장한 기기 자신에게는 안 보낸다 */
-  const notifyReply = (targetId, msg, senderEndpoint) => {
+  /** 원래 메시지를 보낸 기기에 알림을 보낸다 */
+  const notifyAuthor = (targetId, payload, senderEndpoint) => {
     const subs = S.watchers.all(targetId).filter((s) => s.endpoint !== senderEndpoint);
-    const payload = { title: '내 말에 답장이 왔어요', body: msg.body || ATTACH_LABEL, id: msg.id };
     for (const s of subs) {
       sendPush(s, payload, vapid, { subject: pushSubject, fetchImpl: pushFetch })
         .then((status) => {
           if (status === 404 || status === 410) S.deleteSub.run(s.id); // 알림을 끄거나 앱을 지운 기기
-          else if (status >= 400) console.warn(`답장 알림 실패: ${status}`);
+          else if (status >= 400) console.warn(`웹 푸시 실패: ${status}`);
         })
-        .catch(() => { /* 푸시 서버 장애·종료 중 — 메시지 전달에는 영향 없음 */ });
+        .catch(() => { /* 푸시 서버 장애·종료 중에도 채팅은 계속된다 */ });
     }
   };
 
@@ -302,7 +301,7 @@ export function createApp({
     const text = cleanBody(body.body, { allowEmpty: fileIds.length > 0 });
     let replyTo = null;
     if (body.replyTo != null) replyTo = getMsg(body.replyTo).id;
-    // 알림을 켠 기기면 이 메시지에 답장이 올 때 알릴 주소. 이상한 값이면 알림만 빼고 보낸다
+    // 알림을 켠 기기면 이 메시지에 답장이나 하트가 달릴 때 알릴 주소
     const push = validSubscription(body.push);
     limit(`msg:${clientIp(req)}`, 30, 10_000);
     const token = randomToken(24);
@@ -317,7 +316,9 @@ export function createApp({
     if (id % 100 === 0) prune();
     const msg = withFiles([S.full.get(id)])[0];
     broadcast('msg', msg, id);
-    if (replyTo) notifyReply(replyTo, msg, push?.endpoint);
+    if (replyTo) {
+      notifyAuthor(replyTo, { title: '내 말에 답장이 왔어요', body: msg.body || ATTACH_LABEL, id: msg.id }, push?.endpoint);
+    }
     return { message: msg, token };
   });
 
@@ -375,6 +376,9 @@ export function createApp({
     });
     const { likes } = S.likeCount.get(m.id);
     broadcast('like', { id: m.id, likes });
+    if (liked && !isAuthor(m, req.headers['x-edit-token'])) {
+      notifyAuthor(m.id, { type: 'like', title: '내 말에 하트가 달렸어요', body: m.body || ATTACH_LABEL, id: m.id });
+    }
     return { liked, likes };
   });
 

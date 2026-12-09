@@ -75,9 +75,9 @@
     try { localStorage.setItem(TOKENS, JSON.stringify(Object.fromEntries(ids.map((k) => [k, t[k]])))); } catch { /* 저장 불가 */ }
   }
 
-  /* ---------- 답장 알림 (웹 푸시) ---------- */
-  // 내 말에 누가 답장하면 폰·컴퓨터 알림으로 알려 준다. 다른 메시지는 알리지 않는다.
+  /* ---------- 답장·하트 알림 (웹 푸시) ---------- */
   // (아이폰은 사파리에서 "홈 화면에 추가"한 앱으로 열었을 때만 된다)
+  const PUSH_ENABLED_MESSAGE = '내 말에 답장이나 하트가 달리면 알려 드릴게요.';
   const pushOK = window.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
   if (pushOK) navigator.serviceWorker.register('/sw.js').catch(() => {});
   const fromB64u = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
@@ -255,7 +255,7 @@
     const card = h('div', { class: 'selected-file-card', hidden: true });
     // 내 메시지가 있는데 알림을 아직 안 정한 사람에게만: 새로 안 보내도 알림을 켤 수 있게
     const bell = h('div', { class: 'notify-row', hidden: true },
-      h('button', { type: 'button', class: 'notify-btn', onclick: () => turnOnPush() }, '🔔 답장 알림 받기'));
+      h('button', { type: 'button', class: 'notify-btn', onclick: () => turnOnPush() }, '🔔 답장·하트 알림 받기'));
     app.replaceChildren(list, h('div', { class: 'composer' }, bell, ctx, form, card));
 
     const tokens = loadTokens();
@@ -305,7 +305,7 @@
       const p = await Promise.resolve(Notification.requestPermission()).catch(() => Notification.permission);
       updateBell();
       if (p !== 'granted') return;
-      if (await watchMine(tokens)) toast('내 말에 답장이 오면 알림으로 알려 드릴게요.');
+      if (await watchMine(tokens)) toast(PUSH_ENABLED_MESSAGE);
       else toast('이 브라우저에서는 알림을 켤 수 없어요.');
     }
     function cancelMode() {
@@ -407,7 +407,8 @@
 
     async function toggleLike(mid) {
       try {
-        const r = await api(`/api/messages/${mid}/like`, { method: 'POST' });
+        const headers = tokens[mid] ? { 'X-Edit-Token': tokens[mid] } : {};
+        const r = await api(`/api/messages/${mid}/like`, { method: 'POST', headers });
         if (r.liked) liked.add(mid); else liked.delete(mid);
         applyLike({ id: mid, likes: r.likes });
       } catch (e) { toast(e.message); }
@@ -518,7 +519,7 @@
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (!canSend()) return;
-      // 처음 보낼 때 한 번만, 답장 알림을 받을지 브라우저가 물어본다(버튼을 누른 순간에만 물어볼 수 있음)
+      // 처음 보낼 때 한 번만, 알림을 받을지 브라우저가 물어본다(버튼을 누른 순간에만 물어볼 수 있음)
       const asking = pushOK && mode?.type !== 'edit' && Notification.permission === 'default'
         ? Promise.resolve(Notification.requestPermission()).catch(() => 'default') : null;
       const text = ta.value;
@@ -544,7 +545,7 @@
           if (asking) {
             asking.then(async (p) => {
               updateBell(); // 허용 창을 그냥 닫았으면 버튼이 남아서 나중에 켤 수 있음
-              if (p === 'granted' && await watchMine(tokens)) toast('내 말에 답장이 오면 알림으로 알려 드릴게요.');
+              if (p === 'granted' && await watchMine(tokens)) toast(PUSH_ENABLED_MESSAGE);
             });
           } else {
             if (!pushSub && pushOK && Notification.permission === 'granted') watchMine(tokens);
