@@ -2,6 +2,8 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import path from 'node:path';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { createApp } from '../server.js';
 
 let app; let server; let base;
@@ -12,8 +14,12 @@ async function start(opts) {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
 }
+function stop() {
+  app.close(); server.close();
+  rmSync(app.uploadDir, { recursive: true, force: true }); // 테스트용 임시 첨부 폴더
+}
 beforeEach(() => start());
-afterEach(() => { app.close(); server.close(); });
+afterEach(() => stop());
 
 async function call(path, { method = 'GET', body, headers = {} } = {}) {
   const h = { ...headers };
@@ -67,7 +73,7 @@ test('들어오자마자 대화가 보이고, 보낸 메시지가 모두에게 �
   // 익명: 응답에 보낸 사람 정보가 전혀 없다
   const hist = await call('/api/messages');
   assert.equal(hist.json.messages.length, 2);
-  assert.deepEqual(Object.keys(hist.json.messages[0]).sort(), ['at', 'body', 'id', 'likes', 'reply']);
+  assert.deepEqual(Object.keys(hist.json.messages[0]).sort(), ['at', 'body', 'files', 'id', 'likes', 'reply']);
   assert.ok(!hist.text.includes('edit_hash') && !hist.text.includes(a.json.token));
 
   // 어떤 주소로 들어와도 같은 대화 화면(index.html)
@@ -123,7 +129,7 @@ test('CSRF·콘텐츠 타입·보안 헤더·경로 조작', async () => {
 });
 
 test('도배 제한', async () => {
-  app.close(); server.close();
+  stop();
   await start({ rateLimit: true });
   const statuses = [];
   for (let i = 0; i < 32; i++) statuses.push((await send(`${i}`)).status);
@@ -181,4 +187,159 @@ test('좋아요 — 브라우저당 한 번, 다시 누르면 취소, 실시간 
   assert.deepEqual(hist.json.liked, [mid]);
   assert.deepEqual((await call('/api/messages', { headers: { 'X-Device-Key': KEY_A } })).json.liked, []);
   assert.deepEqual((await events).map((e) => e.likes), [1, 2, 1]);
+});
+
+/* ---------- 사진·파일 첨부 ---------- */
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+const seg = (marker, payload) => {
+  const len = Buffer.alloc(2); len.writeUInt16BE(payload.length + 2);
+  return Buffer.concat([Buffer.from([0xFF, marker]), len, payload]);
+};
+// 촬영 위치·주석이 들어 있는 JPEG (구조만 맞춘 가짜)
+const JPEG = Buffer.concat([
+  Buffer.from([0xFF, 0xD8]),
+  seg(0xE0, Buffer.from('JFIF\0\x01\x01\0\0\x01\0\x01\0\0', 'latin1')),
+  seg(0xE1, Buffer.from('Exif\0\0GPS-SECRET-37.5665N', 'latin1')),
+  seg(0xFE, Buffer.from('COMMENT-SECRET', 'latin1')),
+  seg(0xDA, Buffer.alloc(10)),
+  Buffer.from([1, 2, 3, 0xFF, 0xD9]),
+]);
+
+async function up(buf, name = 'a.png', headers = {}) {
+  const res = await fetch(`${base}/api/uploads`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(name), ...headers },
+    body: buf,
+  });
+  let json = null;
+  try { json = await res.json(); } catch { /* 본문 없음 */ }
+  return { status: res.status, json };
+}
+async function get(p) {
+  const res = await fetch(base + p);
+  return { status: res.status, headers: res.headers, buf: Buffer.from(await res.arrayBuffer()) };
+}
+
+test('첨부 — 올리고, 메시지에 붙이고, 모두가 받고, 지우면 파일도 사라진다', async () => {
+  const f = await up(PNG, '고양이.png');
+  assert.equal(f.status, 200);
+  assert.match(f.json.file.id, /^[\w-]{22}$/);
+  assert.deepEqual({ ...f.json.file, id: 0 }, { id: 0, name: '고양이.png', size: PNG.length, image: true });
+  assert.equal((await get(`/uploads/${f.json.file.id}`)).status, 404); // 아직 안 보낸 건 아무도 못 봄
+
+  const incoming = listen(1);
+  await tick();
+  const m = await send('', { files: [f.json.file.id] }); // 글 없이 사진만
+  assert.equal(m.status, 200);
+  const url = `/uploads/${f.json.file.id}`;
+  assert.deepEqual(m.json.message.files, [{ id: f.json.file.id, name: '고양이.png', size: PNG.length, image: true, url }]);
+  assert.deepEqual((await incoming)[0].files, m.json.message.files);
+  assert.deepEqual((await call('/api/messages')).json.messages[0].files, m.json.message.files);
+
+  const img = await get(url);
+  assert.equal(img.status, 200);
+  assert.equal(img.headers.get('content-type'), 'image/png');
+  assert.match(img.headers.get('content-disposition'), /^inline;/);
+  assert.equal(img.headers.get('content-security-policy'), "default-src 'none'; sandbox");
+  assert.equal(img.headers.get('x-content-type-options'), 'nosniff');
+  assert.ok(img.buf.equals(PNG));
+
+  // 한 번 붙인 첨부는 다른 메시지에 다시 못 붙인다
+  assert.equal((await send('또', { files: [f.json.file.id] })).status, 400);
+
+  // 사진만 있는 메시지는 글을 비워도 수정 가능
+  const patch = await call(`/api/messages/${m.json.message.id}`, { method: 'PATCH', body: { body: '' }, headers: { 'X-Edit-Token': m.json.token } });
+  assert.equal(patch.status, 200);
+
+  const del = await call(`/api/messages/${m.json.message.id}`, { method: 'DELETE', body: {}, headers: { 'X-Edit-Token': m.json.token } });
+  assert.equal(del.status, 200);
+  await tick();
+  assert.equal((await get(url)).status, 404);
+  assert.ok(!existsSync(path.join(app.uploadDir, f.json.file.id)));
+});
+
+test('첨부 — 사진인 척한 파일은 내려받기로만, 사진의 위치 정보는 지운다', async () => {
+  const html = await up(Buffer.from('<html><script>alert(1)</script></html>'), 'evil.png');
+  assert.equal(html.json.file.image, false); // 확장자가 아니라 내용으로 판단
+  const jpg = await up(JPEG, '사진.jpg');
+  assert.equal(jpg.json.file.image, true);
+  const bad = await up(Buffer.from([0xFF, 0xD8, 0xFF, 0x00, 0x01]), 'broken.jpg');
+  assert.equal(bad.json.file.image, false);
+  const name = await up(Buffer.from('x'), '../../etc/passwd\n.txt');
+  assert.equal(name.json.file.name, '.._.._etc_passwd_.txt');
+  await send('', { files: [html.json.file.id, jpg.json.file.id, bad.json.file.id, name.json.file.id] });
+
+  const h = await get(`/uploads/${html.json.file.id}`);
+  assert.equal(h.headers.get('content-type'), 'application/octet-stream');
+  assert.match(h.headers.get('content-disposition'), /^attachment;/);
+  assert.equal(h.headers.get('content-security-policy'), "default-src 'none'; sandbox");
+  assert.equal((await get(`/uploads/${bad.json.file.id}`)).headers.get('content-type'), 'application/octet-stream');
+
+  const j = await get(`/uploads/${jpg.json.file.id}`);
+  assert.equal(j.headers.get('content-type'), 'image/jpeg');
+  assert.ok(j.buf.includes('JFIF'));
+  assert.ok(!j.buf.includes('GPS-SECRET'));
+  assert.ok(!j.buf.includes('COMMENT-SECRET'));
+  assert.ok(j.buf.subarray(-5).equals(Buffer.from([1, 2, 3, 0xFF, 0xD9])));
+  assert.equal(jpg.json.file.size, j.buf.length);
+  // 디스크에도 지운 상태로 저장
+  assert.ok(!readFileSync(path.join(app.uploadDir, jpg.json.file.id)).includes('GPS-SECRET'));
+});
+
+test('첨부 — 입력 검증', async () => {
+  const noName = await fetch(`${base}/api/uploads`, { method: 'POST', body: PNG });
+  assert.equal(noName.status, 400);
+  assert.equal((await up(Buffer.alloc(0))).status, 400);
+  assert.equal((await up(PNG, 'a.png', { Origin: 'https://evil.example' })).status, 403);
+
+  // 15MB 넘는다고 미리 밝히면 본문을 받기 전에 거절
+  const tooBig = await new Promise((resolve, reject) => {
+    const r = http.request(`${base}/api/uploads`, {
+      method: 'POST', headers: { 'X-File-Name': 'big.bin', 'Content-Length': String(15 * 1024 * 1024 + 1) },
+    }, (res) => { res.resume(); resolve(res.statusCode); });
+    r.on('error', reject);
+    r.flushHeaders();
+  });
+  assert.equal(tooBig, 413);
+
+  const ids = [];
+  for (let i = 0; i < 11; i++) ids.push((await up(PNG)).json.file.id);
+  assert.equal((await send('', { files: ids })).status, 400);           // 11개
+  assert.equal((await send('', { files: [ids[0], ids[0]] })).status, 400); // 같은 파일 두 번
+  assert.equal((await send('', { files: ['x'.repeat(22)] })).status, 400); // 없는 첨부
+  assert.equal((await send('', { files: ['../../server.js'] })).status, 400);
+  assert.equal((await send('', { files: 'abc' })).status, 400);
+  assert.equal((await send('', { files: [] })).status, 400);             // 글도 첨부도 없음
+  // 실패한 메시지는 남지 않고, 첨부는 그대로 다시 쓸 수 있다
+  assert.equal((await call('/api/messages')).json.messages.length, 0);
+  assert.equal((await send('', { files: ids.slice(0, 10) })).status, 200);
+  assert.equal((await call('/api/messages')).json.messages[0].files.length, 10);
+
+  const font = await get('/fonts/MyFont.ttf');
+  assert.equal(font.status, 200);
+  assert.equal(font.headers.get('content-type'), 'font/ttf');
+});
+
+test('첨부 — 저장 공간이 차면 가장 오래된 첨부부터 지운다', async () => {
+  stop();
+  await start({ maxUploadBytes: PNG.length * 2 + 10 });
+  const a = (await up(PNG)).json.file.id;
+  await send('', { files: [a] });
+  const b = (await up(PNG)).json.file.id;
+  await send('', { files: [b] });
+  const c = await up(PNG);
+  assert.equal(c.status, 200);
+  await send('', { files: [c.json.file.id] });
+  await tick();
+  assert.equal((await get(`/uploads/${a}`)).status, 404);
+  assert.equal((await get(`/uploads/${b}`)).status, 200);
+  assert.equal((await get(`/uploads/${c.json.file.id}`)).status, 200);
+  // 지워진 첨부는 메시지 목록에서도 빠진다
+  assert.deepEqual((await call('/api/messages')).json.messages.map((m) => m.files.length), [0, 1, 1]);
+
+  // 보내지 않은 첨부만으로 꽉 차 있으면 더는 못 올린다
+  stop();
+  await start({ maxUploadBytes: PNG.length + 10 });
+  assert.equal((await up(PNG)).status, 200);
+  assert.equal((await up(PNG)).status, 507);
 });
