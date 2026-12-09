@@ -75,6 +75,39 @@
     try { localStorage.setItem(TOKENS, JSON.stringify(Object.fromEntries(ids.map((k) => [k, t[k]])))); } catch { /* 저장 불가 */ }
   }
 
+  /* ---------- 답장 알림 (웹 푸시) ---------- */
+  // 내 말에 누가 답장하면 폰·컴퓨터 알림으로 알려 준다. 다른 메시지는 알리지 않는다.
+  // (아이폰은 사파리에서 "홈 화면에 추가"한 앱으로 열었을 때만 된다)
+  const pushOK = window.isSecureContext && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  if (pushOK) navigator.serviceWorker.register('/sw.js').catch(() => {});
+  const fromB64u = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+  const sameBytes = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+  let pushSub = null; // 이 기기의 알림 주소 (알림을 허용했을 때만)
+  async function getPushSub() {
+    if (!pushOK || Notification.permission !== 'granted') return null;
+    if (pushSub) return pushSub;
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const key = fromB64u((await api('/api/push/key')).key);
+      let sub = await reg.pushManager.getSubscription();
+      const old = sub?.options?.applicationServerKey;
+      if (sub && old && !sameBytes(new Uint8Array(old), key)) { await sub.unsubscribe(); sub = null; } // 서버 키가 바뀐 경우
+      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+      pushSub = sub.toJSON();
+      return pushSub;
+    } catch { return null; }
+  }
+  /** 이 기기에서 보낸 최근 메시지들(수정 키로 증명)에 알림 주소를 잇는다 */
+  async function watchMine(tokens) {
+    const sub = await getPushSub();
+    if (!sub) return false;
+    const items = Object.keys(tokens).map(Number).sort((a, b) => b - a).slice(0, 50).map((id) => ({ id, token: tokens[id] }));
+    if (items.length) {
+      try { await api('/api/push/watch', { method: 'POST', body: { push: sub, items } }); } catch { return false; }
+    }
+    return true;
+  }
+
   /* ---------- 첨부 올리기 ---------- */
   // 사진은 다시 그려서 올린다: 촬영 위치(GPS)·기기 정보가 빠지고, 회전 방향은 그대로 유지된다.
   async function prepareImage(file) {
@@ -440,6 +473,7 @@
       return;
     }
     toBottom();
+    if (pushOK && Notification.permission === 'granted') watchMine(tokens); // 알림 주소가 바뀌었을 수도 있어서 다시 이어 둠
 
     // 실시간 수신. 끊겼다 다시 붙으면 전체를 다시 맞춘다(그 사이 수정·삭제·좋아요 반영)
     let dropped = false;
@@ -464,6 +498,9 @@
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       if (!canSend()) return;
+      // 처음 보낼 때 한 번만, 답장 알림을 받을지 브라우저가 물어본다(버튼을 누른 순간에만 물어볼 수 있음)
+      const asking = pushOK && mode?.type !== 'edit' && Notification.permission === 'default'
+        ? Promise.resolve(Notification.requestPermission()).catch(() => 'default') : null;
       const text = ta.value;
       sending = true;
       updateSend();
@@ -477,12 +514,18 @@
           const body = { body: text };
           if (ids.length) body.files = ids;
           if (mode?.type === 'reply') body.replyTo = mode.id;
+          if (pushSub) body.push = pushSub;
           const r = await api('/api/messages', { method: 'POST', body });
           tokens[r.message.id] = r.token;
           saveTokens(tokens);
           put(r.message);
           toBottom();
           clearSelected();
+          if (asking) {
+            asking.then(async (p) => {
+              if (p === 'granted' && await watchMine(tokens)) toast('내 말에 답장이 오면 알림으로 알려 드릴게요.');
+            });
+          } else if (!pushSub && pushOK && Notification.permission === 'granted') watchMine(tokens);
         }
         ta.value = '';
         setMode(null);
