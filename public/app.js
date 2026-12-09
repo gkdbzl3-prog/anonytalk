@@ -297,8 +297,10 @@
         ? h('div', { class: 'answer-box' }, text, files, quote, meta)
         : h('div', { class: 'question-bubble' }, text, quote, meta, files);
       const isLiked = liked.has(m.id);
-      const likeBtn = h('button', { class: 'like-btn', type: 'button', 'aria-label': '좋아요', 'aria-pressed': String(isLiked), onclick: () => toggleLike(m.id) },
-        isLiked ? '❤️' : '🩶');
+      // 개수는 모두에게 보이고, 빨간 하트는 내가 누른 것만(누가 눌렀는지는 안 보임)
+      const likeBtn = h('button', { class: 'like-btn', type: 'button', 'aria-label': m.likes > 0 ? `좋아요 ${m.likes}개` : '좋아요', 'aria-pressed': String(isLiked), onclick: () => toggleLike(m.id) },
+        h('span', { class: 'heart' }, isLiked ? '❤️' : '🩶'),
+        m.likes > 0 ? h('span', { class: 'like-count' }, String(m.likes)) : null);
       const side = mine
         ? h('div', { class: 'side' },
           h('button', { class: 'reply-btn', type: 'button', onclick: () => setMode({ type: 'edit', id: m.id }) }, '수정'),
