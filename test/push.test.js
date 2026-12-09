@@ -1,4 +1,4 @@
-// 답장 알림(웹 푸시) 테스트: 실제 푸시 서버 대신 가짜를 끼워 보낸 내용을 받아 본다
+// 웹 푸시 테스트: 실제 푸시 서버 대신 가짜를 끼워 보낸 내용을 받아 본다
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -32,6 +32,11 @@ async function call(path, { method = 'GET', body, headers = {} } = {}) {
   return { status: res.status, json: await res.json().catch(() => null) };
 }
 const send = (body, extra = {}) => call('/api/messages', { method: 'POST', body: { body, ...extra } });
+const like = (id, deviceKey, token) => call(`/api/messages/${id}/like`, {
+  method: 'POST',
+  body: {},
+  headers: { 'X-Device-Key': deviceKey, ...(token ? { 'X-Edit-Token': token } : {}) },
+});
 const tick = () => new Promise((r) => setTimeout(r, 100));
 
 /** 알림을 켠 가짜 브라우저: 브라우저가 만드는 것과 같은 모양의 구독 정보와 복호화 키 */
@@ -151,6 +156,31 @@ test('이상한 알림 주소는 무시하고 메시지는 보낸다', async () 
   assert.equal(pushed.length, 0);
 });
 
+test('다른 사람이 누른 하트는 알림을 켠 메시지 작성자에게만 간다', async () => {
+  const me = fakeBrowser();
+  const other = fakeBrowser();
+  const mine = (await send('하트 받을 메시지', { push: me.sub })).json;
+  await send('다른 사람이 쓴 메시지', { push: other.sub });
+  const untracked = (await send('알림을 켜지 않은 메시지')).json.message.id;
+  const myDevice = randomBytes(24).toString('hex');
+  const otherDevice = randomBytes(24).toString('hex');
+  const mid = mine.message.id;
+
+  assert.deepEqual((await like(mid, myDevice, mine.token)).json, { liked: true, likes: 1 });
+  assert.deepEqual((await like(untracked, otherDevice)).json, { liked: true, likes: 1 });
+  assert.equal(pushed.length, 0);
+
+  assert.deepEqual((await like(mid, otherDevice)).json, { liked: true, likes: 2 });
+  assert.equal(pushed.length, 1);
+  assert.equal(pushed[0].url, me.sub.endpoint);
+  assert.deepEqual(decrypt(pushed[0].body, me), {
+    type: 'like', title: '내 말에 하트가 달렸어요', body: '하트 받을 메시지', id: mid,
+  });
+
+  assert.deepEqual((await like(mid, otherDevice)).json, { liked: false, likes: 1 });
+  assert.equal(pushed.length, 1);
+});
+
 test('알림을 나중에 켜면 수정 키로 확인된 내 메시지에만 이어진다', async () => {
   const me = fakeBrowser();
   const a = await send('알림 켜기 전에 쓴 말');
@@ -170,6 +200,11 @@ test('알림을 나중에 켜면 수정 키로 확인된 내 메시지에만 이
   await tick();
   assert.equal(pushed.length, 1);
   assert.equal(decrypt(pushed[0].body, me).body, '답장2');
+
+  assert.equal((await like(a.json.message.id, randomBytes(24).toString('hex'))).status, 200);
+  assert.equal(pushed.length, 2);
+  assert.equal(pushed[1].url, me.sub.endpoint);
+  assert.equal(decrypt(pushed[1].body, me).type, 'like');
 });
 
 test('알림을 끈 기기(푸시 서버가 410)는 지우고, 메시지를 지우면 알림도 끊긴다', async () => {
@@ -195,7 +230,7 @@ test('알림을 끈 기기(푸시 서버가 410)는 지우고, 메시지를 지�
   assert.equal(pushed.length, 2);
 });
 
-test('푸시 서버가 죽어 있어도 메시지는 정상', async () => {
+test('푸시 서버가 죽어 있어도 메시지와 하트는 정상', async () => {
   app.close(); server.close(); rmSync(app.uploadDir, { recursive: true, force: true });
   app = createApp({ dbFile: ':memory:', rateLimit: false, pushFetch: async () => { throw new Error('network down'); } });
   server = http.createServer(app.handler);
@@ -203,5 +238,8 @@ test('푸시 서버가 죽어 있어도 메시지는 정상', async () => {
   base = `http://127.0.0.1:${server.address().port}`;
   const a = await send('a', { push: fakeBrowser().sub });
   assert.equal((await send('b', { replyTo: a.json.message.id })).status, 200);
+  const reaction = await like(a.json.message.id, randomBytes(24).toString('hex'));
+  assert.equal(reaction.status, 200);
+  assert.deepEqual(reaction.json, { liked: true, likes: 1 });
   await tick();
 });
