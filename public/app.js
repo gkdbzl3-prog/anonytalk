@@ -75,7 +75,7 @@
     const empty = h('p', { class: 'empty' }, '아직 아무 말도 없어요.');
     const ctxText = h('span');
     const ctx = h('div', { class: 'ctx', hidden: true }, ctxText, h('button', { type: 'button', 'aria-label': '취소', onclick: () => setMode(null) }, '×'));
-    const ta = h('textarea', { rows: 1, maxlength: 300, placeholder: '아무 말이나 해봐✨', 'aria-label': '메시지' });
+    const ta = h('textarea', { rows: 1, maxlength: 300, 'aria-label': '메시지' });
     const sendBtn = h('button', { class: 'send', type: 'submit', disabled: true, 'aria-label': '보내기' }, plane());
     const form = h('form', null, ta, sendBtn);
     app.replaceChildren(list, h('div', { class: 'composer' }, ctx, form));
@@ -104,16 +104,17 @@
     function buildRow(m) {
       const mine = Boolean(tokens[m.id]);
       const quote = m.reply ? h('p', { class: 'quote' }, m.reply.body ?? '삭제된 메시지예요') : null;
-      const likeBtn = h('button', { class: liked.has(m.id) ? 'pill on' : 'pill', type: 'button', 'aria-label': '좋아요' },
-        `${liked.has(m.id) ? '♥' : '♡'}${m.likes ? ` ${m.likes}` : ''}`);
+      // 답장하기 · × · 하트는 Ask me 와 같은 모양
+      const likeBtn = h('button', { class: 'like-btn', type: 'button', 'aria-label': '좋아요', 'aria-pressed': String(liked.has(m.id)) },
+        liked.has(m.id) ? '❤️' : '🩶');
       likeBtn.addEventListener('click', () => toggleLike(m.id));
       const side = mine
         ? h('div', { class: 'side' },
           h('button', { class: 'pill', type: 'button', onclick: () => setMode({ type: 'edit', id: m.id }) }, '수정'),
           likeBtn,
-          h('button', { class: 'x', type: 'button', 'aria-label': '삭제', onclick: () => remove(m.id) }, '×'))
+          h('button', { class: 'delete-btn', type: 'button', 'aria-label': '삭제', onclick: () => remove(m.id) }, '×'))
         : h('div', { class: 'side' },
-          h('button', { class: 'pill', type: 'button', onclick: () => setMode({ type: 'reply', id: m.id }) }, '답장'),
+          h('button', { class: 'reply-btn', type: 'button', onclick: () => setMode({ type: 'reply', id: m.id }) }, '답장하기'),
           likeBtn);
       return h('div', { class: mine ? 'row me' : 'row' },
         h('div', { class: 'bubble' }, h('p', { class: 'text' }, m.body), quote, h('time', { class: 'time' }, stamp(m.at))),

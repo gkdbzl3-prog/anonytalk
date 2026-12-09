@@ -5,7 +5,7 @@
 - 로그인 없음, 닉네임 없음 — 모든 메시지가 이름 없이 올라옵니다.
 - 실시간 — 누가 치면 들어와 있는 모두에게 바로 뜹니다(SSE).
 - 사용법: **주소를 친구들한테 공유**하면 끝. 어떤 경로로 들어와도 같은 대화방입니다.
-- 메시지마다: 답장(원문 인용), 좋아요(♡, 브라우저당 1번), 수정·× 삭제(내가 보낸 것만), 보낸 시각.
+- 메시지마다: 답장하기(원문 인용), 하트(🩶 → ❤️, 브라우저당 1번), 수정·× 삭제(내가 보낸 것만), 보낸 시각.
 
 ## 실행
 
@@ -24,10 +24,18 @@ npm test           # 테스트
 | `DB_FILE` | `./data.sqlite` | 대화 저장 파일 |
 | `TRUST_PROXY` | (없음) | 리버스 프록시(Render, Railway 등) 뒤에서 돌릴 때 `1` |
 
-## 배포
+## 배포 (Fly.io)
 
-SQLite 파일을 쓰므로 **디스크가 유지되는 곳**에 올려야 합니다(Render·Railway·Fly.io + 볼륨, 또는 일반 VPS).
-Vercel 같은 서버리스는 연결이 오래 유지되지 않고 파일도 사라져서 맞지 않습니다.
+`main` 에 머지되면 GitHub Actions(`.github/workflows/fly.yml`)가 테스트 후 Fly.io 에 배포합니다.
+처음 배포 때 앱(`anonytalk`)과 대화 저장 디스크(볼륨 `anonytalk_data`, 도쿄 리전)가 없으면 자동으로 만듭니다.
+주소: https://anonytalk.fly.dev
+
+미리 한 번만 해 둘 것: 저장소 **Settings → Secrets and variables → Actions** 에 `FLY_API_TOKEN` 등록
+(Fly.io 조직 토큰. PC 에서는 `fly tokens create org` 로도 만들 수 있음).
+
+SQLite 파일을 쓰므로 머신은 1대만 돌립니다(`--ha=false`). 서버리스(Vercel 등)는 맞지 않습니다.
+
+로컬에서 도커로 돌려 보기:
 
 ```bash
 docker build -t anonytalk .
