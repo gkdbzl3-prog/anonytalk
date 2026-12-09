@@ -8,6 +8,7 @@ import { readFile, writeFile, unlink, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { openDb, tx } from './lib/db.js';
 import { randomToken, sha256, safeEqual, RateLimiter } from './lib/security.js';
+import { loadVapid, makeVapidKeys, sendPush, validSubscription } from './lib/push.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
@@ -19,12 +20,15 @@ const MAX_FILE = 15 * 1024 * 1024; // 첨부 한 개 최대 크기
 const MAX_FILES = 10;              // 메시지 하나에 붙일 수 있는 첨부 수
 const MAX_UPLOADING = 3;           // 동시에 받는 업로드 수(메모리 보호)
 const PENDING_TTL = 60 * 60 * 1000; // 올리고 안 보낸 첨부는 1시간 뒤 정리
+const MAX_WATCH = 50;              // 알림을 켤 때 한 번에 연결하는 내 메시지 수
+const ATTACH_LABEL = '📎 첨부파일';
 const STREAM = Symbol('stream');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.jpg': 'image/jpeg',
-  '.ttf': 'font/ttf', '.txt': 'text/plain; charset=utf-8',
+  '.ttf': 'font/ttf', '.txt': 'text/plain; charset=utf-8', '.png': 'image/png',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
 };
 const SECURITY_HEADERS = {
   'Content-Security-Policy': [
@@ -93,6 +97,7 @@ function stripJpegMeta(b) {
 
 export function createApp({
   dbFile = ':memory:', uploadDir, maxUploadBytes = 800 * 1024 * 1024, trustProxy = false, rateLimit = true,
+  pushSubject = 'https://anonytalk.fly.dev', pushFetch = globalThis.fetch,
 } = {}) {
   if (dbFile !== ':memory:') mkdirSync(path.dirname(path.resolve(dbFile)), { recursive: true });
   const db = openDb(dbFile);
@@ -131,14 +136,26 @@ export function createApp({
     oldestSent: db.prepare('SELECT id, size FROM files WHERE message_id IS NOT NULL ORDER BY message_id, rowid LIMIT 20'),
     deleteFile: db.prepare('DELETE FROM files WHERE id = ?'),
     totalSize: db.prepare('SELECT COALESCE(SUM(size), 0) AS n FROM files'),
+    // 답장 알림
+    getSetting: db.prepare('SELECT value FROM settings WHERE key = ?'),
+    setSetting: db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)'),
+    upsertSub: db.prepare(`INSERT INTO push_subs (endpoint, p256dh, auth) VALUES (?, ?, ?)
+      ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth RETURNING id`),
+    watch: db.prepare('INSERT OR IGNORE INTO push_watch (message_id, sub_id) VALUES (?, ?)'),
+    watchers: db.prepare('SELECT s.* FROM push_watch w JOIN push_subs s ON s.id = w.sub_id WHERE w.message_id = ?'),
+    deleteSub: db.prepare('DELETE FROM push_subs WHERE id = ?'),
+    orphanSubs: db.prepare('DELETE FROM push_subs WHERE id NOT IN (SELECT sub_id FROM push_watch)'),
   };
 
   const filePath = (id) => path.join(UPLOADS, id);
   const removeFiles = (ids) => { for (const id of ids) unlink(filePath(id)).catch(() => {}); };
   const dropFiles = (rows) => { for (const r of rows) S.deleteFile.run(r.id); removeFiles(rows.map((r) => r.id)); };
 
-  // 올리고 안 보낸 첨부 정리
-  const sweeper = setInterval(() => dropFiles(S.stalePending.all(Date.now() - PENDING_TTL)), 10 * 60 * 1000);
+  // 올리고 안 보낸 첨부, 연결된 메시지가 다 지워진 알림 주소 정리
+  const sweeper = setInterval(() => {
+    dropFiles(S.stalePending.all(Date.now() - PENDING_TTL));
+    S.orphanSubs.run();
+  }, 10 * 60 * 1000);
   sweeper.unref();
 
   /* ---- 실시간 연결(SSE) ---- */
@@ -186,8 +203,7 @@ export function createApp({
   };
   /** 수정·삭제는 그 메시지를 보낸 브라우저(수정 키를 가진 쪽)만 */
   const requireAuthor = (req, m) => {
-    const token = req.headers['x-edit-token'];
-    if (!validKey(token) || !m.edit_hash || !safeEqual(sha256(token), m.edit_hash)) {
+    if (!isAuthor(m, req.headers['x-edit-token'])) {
       throw new HttpError(403, '내가 보낸 메시지만 수정·삭제할 수 있어요.');
     }
   };
@@ -209,6 +225,26 @@ export function createApp({
     const gone = S.filesBefore.all(c.id).map((r) => r.id);
     S.pruneBefore.run(c.id);
     removeFiles(gone);
+  };
+
+  /* ---- 답장 알림 (웹 푸시) ---- */
+  // 서명 키는 처음 켤 때 한 번 만들어 저장해 둔다(바뀌면 이미 켠 알림이 끊기므로)
+  let vapidJwk = S.getSetting.get('vapid')?.value;
+  if (!vapidJwk) { vapidJwk = JSON.stringify(makeVapidKeys()); S.setSetting.run('vapid', vapidJwk); }
+  const vapid = loadVapid(JSON.parse(vapidJwk));
+  const isAuthor = (m, token) => validKey(token) && Boolean(m.edit_hash) && safeEqual(sha256(token), m.edit_hash);
+  /** 답장이 달린 원래 메시지를 보낸 기기에 알림. 답장한 기기 자신에게는 안 보낸다 */
+  const notifyReply = (targetId, msg, senderEndpoint) => {
+    const subs = S.watchers.all(targetId).filter((s) => s.endpoint !== senderEndpoint);
+    const payload = { title: '내 말에 답장이 왔어요', body: msg.body || ATTACH_LABEL, id: msg.id };
+    for (const s of subs) {
+      sendPush(s, payload, vapid, { subject: pushSubject, fetchImpl: pushFetch })
+        .then((status) => {
+          if (status === 404 || status === 410) S.deleteSub.run(s.id); // 알림을 끄거나 앱을 지운 기기
+          else if (status >= 400) console.warn(`답장 알림 실패: ${status}`);
+        })
+        .catch(() => { /* 푸시 서버 장애·종료 중 — 메시지 전달에는 영향 없음 */ });
+    }
   };
 
   /* ---- API ---- */
@@ -266,6 +302,8 @@ export function createApp({
     const text = cleanBody(body.body, { allowEmpty: fileIds.length > 0 });
     let replyTo = null;
     if (body.replyTo != null) replyTo = getMsg(body.replyTo).id;
+    // 알림을 켠 기기면 이 메시지에 답장이 올 때 알릴 주소. 이상한 값이면 알림만 빼고 보낸다
+    const push = validSubscription(body.push);
     limit(`msg:${clientIp(req)}`, 30, 10_000);
     const token = randomToken(24);
     const id = tx(db, () => {
@@ -273,12 +311,36 @@ export function createApp({
       for (const fid of fileIds) {
         if (S.attachFile.run(mid, fid).changes !== 1) throw new HttpError(400, '첨부가 만료됐어요. 다시 올려 주세요.');
       }
+      if (push) S.watch.run(mid, S.upsertSub.get(push.endpoint, push.p256dh, push.auth).id);
       return mid;
     });
     if (id % 100 === 0) prune();
     const msg = withFiles([S.full.get(id)])[0];
     broadcast('msg', msg, id);
+    if (replyTo) notifyReply(replyTo, msg, push?.endpoint);
     return { message: msg, token };
+  });
+
+  // 알림 켜기: 서명 키를 주고, 이 기기에서 보낸 메시지들(수정 키로 확인)에 알림 주소를 잇는다
+  on('GET', '/api/push/key', () => ({ key: vapid.publicKey }));
+  on('POST', '/api/push/watch', (req, res, { body }) => {
+    const push = validSubscription(body.push);
+    if (!push) throw new HttpError(400, '이 브라우저에서는 알림을 받을 수 없어요.');
+    const items = body.items;
+    if (!Array.isArray(items) || items.length > MAX_WATCH) throw new HttpError(400, '형식이 올바르지 않아요.');
+    limit(`push:${clientIp(req)}`, 20, 60_000);
+    let watched = 0;
+    tx(db, () => {
+      let sid = null;
+      for (const it of items) {
+        const m = S.msg.get(Number.parseInt(it?.id, 10) || 0);
+        if (!m || !isAuthor(m, it?.token)) continue;
+        sid ??= S.upsertSub.get(push.endpoint, push.p256dh, push.auth).id;
+        S.watch.run(m.id, sid);
+        watched += 1;
+      }
+    });
+    return { ok: true, watched };
   });
 
   on('PATCH', '/api/messages/:mid', (req, res, { params, body }) => {
@@ -492,6 +554,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     uploadDir: process.env.UPLOAD_DIR || undefined,
     maxUploadBytes: (Number(process.env.UPLOAD_MAX_MB) || 800) * 1024 * 1024,
     trustProxy: process.env.TRUST_PROXY === '1',
+    pushSubject: process.env.PUSH_SUBJECT || undefined,
   });
   const server = http.createServer(app.handler);
   server.headersTimeout = 15_000;
