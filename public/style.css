@@ -1,0 +1,84 @@
+/* 연보라 · 반투명 · 둥근 말풍선 */
+:root {
+  --bubble: rgba(234, 225, 251, 0.78);
+  --bubble-me: rgba(241, 233, 252, 0.72);
+  --edge: rgba(190, 166, 240, 0.85);
+  --ink: #2C2244;
+  --deep: #3A2A66;
+  --soft: #8C80A6;
+  --pill: rgba(206, 197, 218, 0.75);
+  --pill-ink: #5C5370;
+  --purple: #8E62EA;
+  --font: "Gowun Batang", "Noto Serif KR", "Noto Serif CJK KR", "AppleMyungjo", serif;
+}
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body {
+  margin: 0; color: var(--ink); background-color: #e9e1ea;
+  font: 17px/1.6 var(--font); word-break: keep-all; overflow-wrap: anywhere;
+}
+/* 배경 사진 (Ask me 배경과 같은 방식: 고정 사진 레이어 + 반투명 블러 레이어) */
+body::after {
+  content: ""; position: fixed; inset: 0; z-index: -2; pointer-events: none;
+  height: 100vh; height: 100lvh; /* 모바일 주소창이 접혀도 빈틈 없게 */
+  background: url("/bg.jpg") center / cover no-repeat;
+}
+body::before {
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background: rgba(100, 100, 100, 0.26);
+  backdrop-filter: blur(1px); -webkit-backdrop-filter: blur(1px);
+}
+#app { height: 100dvh; display: flex; flex-direction: column; }
+button, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--purple); outline-offset: 2px; }
+
+/* 채팅 */
+.chat { flex: 1; overflow-y: auto; padding: max(18px, env(safe-area-inset-top)) 14px 12px; display: flex; flex-direction: column; gap: 22px; }
+.empty { margin: auto; color: var(--soft); text-align: center; }
+.row { display: flex; align-items: center; gap: 10px; }
+.row.me { flex-direction: row-reverse; }
+.bubble {
+  max-width: 82%; padding: 18px 22px 16px; border-radius: 30px; border: 2px solid var(--edge);
+  background: var(--bubble); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 6px 22px rgba(120, 90, 180, 0.12);
+}
+.row.me .bubble { background: var(--bubble-me); }
+.text { margin: 0; font-size: 14px; white-space: pre-wrap; }
+.quote { margin: 6px 0 0; color: var(--soft); font-size: 11.5px; white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.time { display: block; margin-top: 8px; font-size: 13px; color: var(--ink); }
+.side { flex: none; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.pill {
+  border: 0; border-radius: 999px; background: var(--pill); color: var(--pill-ink);
+  padding: 6px 13px; min-height: 34px; font-size: 14px; white-space: nowrap;
+}
+.pill.on { color: #C2417A; }
+.x { border: 0; background: none; color: #9A93A8; font-size: 22px; line-height: 1; width: 34px; height: 34px; }
+
+/* 입력 */
+.composer { padding: 8px 14px max(14px, env(safe-area-inset-bottom)); }
+.ctx {
+  display: flex; align-items: center; gap: 8px; margin: 0 4px 8px; padding: 8px 8px 8px 16px; border-radius: 18px;
+  background: var(--bubble); border: 1.5px solid var(--edge); color: var(--soft); font-size: 14px;
+}
+.ctx span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ctx button { border: 0; background: none; color: #9A93A8; font-size: 20px; width: 32px; height: 32px; }
+.composer form { display: flex; gap: 12px; align-items: flex-end; }
+.composer textarea {
+  flex: 1; resize: none; min-height: 60px; max-height: 140px; padding: 17px 24px; border: 0; border-radius: 30px;
+  background: #fff; color: var(--ink); font-size: 17px; line-height: 1.5; outline: none;
+  box-shadow: 0 6px 20px rgba(120, 90, 180, 0.16);
+}
+.composer textarea::placeholder { color: #A79FB8; }
+.send {
+  flex: none; width: 62px; height: 62px; border: 0; border-radius: 22px; background: var(--purple); color: #1D1530;
+  display: grid; place-items: center; box-shadow: 0 6px 18px rgba(142, 98, 234, 0.35);
+}
+.send:disabled { opacity: 0.55; }
+
+.toast {
+  position: fixed; left: 50%; bottom: 110px; transform: translateX(-50%); z-index: 9;
+  background: rgba(58, 42, 102, 0.92); color: #fff; padding: 10px 18px; border-radius: 16px; font-size: 15px;
+  max-width: 90vw; text-align: center;
+}
