@@ -3,8 +3,11 @@ import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import path from 'node:path';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../server.js';
+import { openDb } from '../lib/db.js';
 
 let app; let server; let base;
 
@@ -90,6 +93,56 @@ test('끊겼다 다시 붙으면 놓친 메시지를 받는다', async () => {
   await send('3');
   const got = await listen(2, first);
   assert.deepEqual(got.map((m) => m.body), ['2', '3']);
+});
+
+test('빈 방에서 들어와도(after=0) 연결 직전에 올라온 메시지를 받는다', async () => {
+  await send('목록 받은 직후에 올라온 말');
+  const got = await listen(1, 0);
+  assert.deepEqual(got.map((m) => m.body), ['목록 받은 직후에 올라온 말']);
+});
+
+test('지운 메시지 번호는 다시 쓰지 않는다', async () => {
+  const a = await send('a');
+  const b = await send('b');
+  await call(`/api/messages/${b.json.message.id}`, { method: 'DELETE', body: {}, headers: { 'X-Edit-Token': b.json.token } });
+  const c = await send('c');
+  assert.ok(c.json.message.id > b.json.message.id, `${c.json.message.id} 는 ${b.json.message.id} 보다 커야 함`);
+  assert.ok(b.json.message.id > a.json.message.id);
+});
+
+test('예전 저장 파일(번호 재사용 테이블)은 내용·좋아요·첨부를 그대로 옮긴다', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'anonytalk-mig-'));
+  try {
+    const file = path.join(dir, 'old.sqlite');
+    const old = new DatabaseSync(file);
+    old.exec(`PRAGMA foreign_keys = ON;
+      CREATE TABLE messages (id INTEGER PRIMARY KEY, body TEXT NOT NULL, reply_to INTEGER,
+        edit_hash TEXT NOT NULL DEFAULT '', likes INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+      CREATE TABLE likes (message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+        liker_hash TEXT NOT NULL, PRIMARY KEY (message_id, liker_hash));
+      CREATE TABLE files (id TEXT PRIMARY KEY, message_id INTEGER REFERENCES messages(id) ON DELETE CASCADE,
+        name TEXT NOT NULL, type TEXT NOT NULL, size INTEGER NOT NULL, created_at INTEGER NOT NULL);
+      INSERT INTO messages VALUES (1, '하나', NULL, 'h1', 0, 1), (2, '둘', 1, 'h2', 1, 2);
+      INSERT INTO likes VALUES (2, 'x');
+      INSERT INTO files VALUES ('f', 2, 'a.png', 'image/png', 3, 2);`);
+    old.close();
+
+    const db = openDb(file);
+    assert.match(db.prepare("SELECT sql FROM sqlite_master WHERE name = 'messages'").get().sql, /AUTOINCREMENT/);
+    assert.deepEqual(db.prepare('SELECT id, body, reply_to, edit_hash, likes FROM messages ORDER BY id').all().map((r) => ({ ...r })),
+      [{ id: 1, body: '하나', reply_to: null, edit_hash: 'h1', likes: 0 }, { id: 2, body: '둘', reply_to: 1, edit_hash: 'h2', likes: 1 }]);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM likes').get().n, 1);
+    assert.equal(db.prepare('SELECT message_id FROM files').get().message_id, 2);
+    // 지운 번호를 다시 안 쓰고, 지우면 좋아요·첨부도 같이 지워진다(외래 키가 살아 있음)
+    db.exec('DELETE FROM messages WHERE id = 2');
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM likes').get().n, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM files').get().n, 0);
+    assert.equal(Number(db.prepare("INSERT INTO messages (body, created_at) VALUES ('셋', 3)").run().lastInsertRowid), 3);
+    db.close();
+    openDb(file).close(); // 두 번 열어도 괜찮다
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('입력 검증', async () => {

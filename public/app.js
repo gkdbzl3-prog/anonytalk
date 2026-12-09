@@ -332,6 +332,11 @@
       for (const r of msgs.values()) if (r.reply?.id === mid) put({ ...r, reply: { id: mid, body: null } });
       if (!msgs.size) list.append(empty);
     }
+    function dropRow(mid) {
+      rows.get(mid)?.remove();
+      rows.delete(mid);
+      msgs.delete(mid);
+    }
     function applyLike({ id: mid, likes }) {
       const m = msgs.get(mid);
       if (m) put({ ...m, likes });
@@ -341,8 +346,12 @@
       const data = await api('/api/messages');
       liked = new Set(data.liked);
       const keep = new Set(data.messages.map((m) => m.id));
-      const from = data.messages.length ? data.messages[0].id : 0; // 받아온 범위 안에서 사라진 것만 지움
-      for (const mid of [...msgs.keys()]) if (mid >= from && !keep.has(mid)) applyDelete({ id: mid });
+      const from = data.messages.length ? data.messages[0].id : 0;
+      for (const mid of [...msgs.keys()]) {
+        if (keep.has(mid)) continue;
+        if (mid >= from) applyDelete({ id: mid }); // 최근 범위 안에서 사라진 건 지워진 것
+        else dropRow(mid); // 최근 범위보다 오래된 건 확인할 수 없으니 화면에서만 내린다(새로 들어온 사람과 같은 화면)
+      }
       data.messages.forEach(put);
       if (!msgs.size) list.append(empty);
     }

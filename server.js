@@ -327,8 +327,13 @@ export function createApp({
       'X-Accel-Buffering': 'no',
     });
     res.write('retry: 2000\n\n');
-    const after = Number.parseInt(req.headers['last-event-id'] || url.searchParams.get('after') || '0', 10) || 0;
-    if (after) for (const m of withFiles(S.after.all(after))) write(res, 'msg', m, m.id);
+    // 이어받을 위치가 주어졌으면(0 포함: 빈 방에서 들어온 경우) 그 뒤 메시지부터 다시 보낸다.
+    // 0 을 "없음"으로 치면 목록을 받은 순간과 연결 순간 사이에 올라온 메시지를 놓친다.
+    const cursor = req.headers['last-event-id'] ?? url.searchParams.get('after');
+    if (cursor != null) {
+      const after = Math.max(0, Number.parseInt(cursor, 10) || 0);
+      for (const m of withFiles(S.after.all(after))) write(res, 'msg', m, m.id);
+    }
     listeners.add(res);
     connsByIp.set(ip, (connsByIp.get(ip) || 0) + 1);
     req.on('close', () => {
